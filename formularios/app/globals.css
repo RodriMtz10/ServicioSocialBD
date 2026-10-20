@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --itm-blue-dark: #1B396A;   /* Azul Marino / Prusia TecNM - ITM */
+    --itm-blue-light: #2A5298;  /* Azul Secundario */
+    --itm-accent: #D1A153;      /* Dorado / Guinda Acento Institucional */
+    --itm-gray-bg: #F8FAFC;     /* Fondo Claro */
+    --itm-gray-card: #FFFFFF;   /* Superficie Tarjetas */
+  }
+}
