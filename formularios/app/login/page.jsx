@@ -2,16 +2,32 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { api } from '@/lib/api';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [cargando, setCargando] = useState(false);
   const router = useRouter();
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (email && password) {
+    if (!email || !password) return;
+
+    setError('');
+    setCargando(true);
+    try {
+      const { access_token } = await api('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ correo: email, password }),
+      });
+      localStorage.setItem('token', access_token);
       router.push('/dashboard');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo iniciar sesión');
+    } finally {
+      setCargando(false);
     }
   };
 
@@ -59,11 +75,18 @@ export default function LoginPage() {
             />
           </div>
 
+          {error && (
+            <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+              {error}
+            </p>
+          )}
+
           <button
             type="submit"
-            className="w-full py-3 px-4 bg-[#1B396A] hover:bg-[#152e55] text-white font-semibold rounded-lg shadow-md hover:shadow-lg transition duration-200"
+            disabled={cargando}
+            className="w-full py-3 px-4 bg-[#1B396A] hover:bg-[#152e55] text-white font-semibold rounded-lg shadow-md hover:shadow-lg transition duration-200 disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            Iniciar Sesión
+            {cargando ? 'Entrando...' : 'Iniciar Sesión'}
           </button>
         </form>
 

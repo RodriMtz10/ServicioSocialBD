@@ -5,3 +5,7 @@ node_modules/
 secrets/
 credenciales*.json
 *service-account*.json
+.venv/
+__pycache__/
+*.pyc
+*.db
