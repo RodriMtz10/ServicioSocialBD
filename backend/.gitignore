@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env.*
+!.env.example
+secrets/
+credenciales*.json
+*service-account*.json
+.venv/
+__pycache__/
+*.pyc
+*.db

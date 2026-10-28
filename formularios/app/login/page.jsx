@@ -2,24 +2,32 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { api } from '@/lib/api';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [cargando, setCargando] = useState(false);
   const router = useRouter();
 
-  const VALID_EMAIL = 'admin@morelia.tecnm.mx';
-  const VALID_PASSWORD = 'sgi12345';
-
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
+    if (!email || !password) return;
 
-    if (email.trim() === VALID_EMAIL && password === VALID_PASSWORD) {
-      window.location.href = '/dashboard';
-    } else {
-      setError('Credenciales no válidas. Revisa tu correo y contraseña.');
+    setError('');
+    setCargando(true);
+    try {
+      const { access_token } = await api('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ correo: email, password }),
+      });
+      localStorage.setItem('token', access_token);
+      router.push('/dashboard');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo iniciar sesión');
+    } finally {
+      setCargando(false);
     }
   };
 
@@ -40,9 +48,9 @@ export default function LoginPage() {
 
         {/* Mensaje de Error */}
         {error && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-lg text-xs font-semibold mb-4 text-center">
+          <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-4">
             {error}
-          </div>
+          </p>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -76,9 +84,10 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            className="w-full py-2.5 px-4 bg-[#102A45] hover:bg-[#0A1E33] text-white font-bold text-xs rounded-lg shadow-sm transition"
+            disabled={cargando}
+            className="w-full py-2.5 px-4 bg-[#102A45] hover:bg-[#0A1E33] text-white font-bold text-xs rounded-lg shadow-sm transition disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            Iniciar Sesión
+            {cargando ? 'Entrando...' : 'Iniciar Sesión'}
           </button>
         </form>
 
