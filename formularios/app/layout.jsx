@@ -1,8 +1,8 @@
 import './globals.css';
 
 export const metadata = {
-  title: 'Gestión de Formularios y Métricas',
-  description: 'Sistema de envío de formularios y análisis de respuestas',
+  title: 'Sistema de Seguimiento de Egresados · ITM',
+  description: 'Seguimiento de egresados del Instituto Tecnológico de Morelia: envío de formularios y análisis de respuestas',
 };
 
 export default function RootLayout({ children }) {

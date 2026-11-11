@@ -8,4 +8,66 @@
     --itm-gray-bg: #F8FAFC;     /* Fondo Claro */
     --itm-gray-card: #FFFFFF;   /* Superficie Tarjetas */
   }
+
+  /* Tailwind v4 deja los botones con cursor normal: aquí se restaura la "manita". */
+  button:not(:disabled),
+  summary,
+  select,
+  label[for],
+  input[type="checkbox"],
+  input[type="radio"] {
+    cursor: pointer;
+  }
+
+  /* Transiciones suaves en todos los controles */
+  button,
+  a,
+  select,
+  input,
+  summary {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-duration: 150ms;
+    transition-timing-function: ease;
+  }
+
+  /* Respuesta táctil al presionar */
+  button:not(:disabled):active {
+    transform: scale(0.97);
+  }
+
+  /* Foco visible para quien navega con teclado */
+  :focus-visible {
+    outline: 2px solid #D9A74A;
+    outline-offset: 2px;
+  }
+}
+
+/* ---- Animaciones ---- */
+@keyframes entrada {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes crecer-x {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+@keyframes crecer-y {
+  from { transform: scaleY(0); }
+  to   { transform: scaleY(1); }
+}
+
+/* Aparece deslizándose hacia arriba. Para escalonar: style={{ animationDelay: '80ms' }} */
+.anim-entrada { animation: entrada 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+/* Barras que "crecen" al cargar: horizontales (progreso) y verticales (gráficas) */
+.anim-barra-x { transform-origin: left center; animation: crecer-x 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.anim-barra-y { transform-origin: center bottom; animation: crecer-y 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+/* Quien prefiere menos movimiento no ve animaciones */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
