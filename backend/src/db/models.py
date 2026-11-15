@@ -15,7 +15,7 @@ class Usuario(Base):
     """Las personas a las que se les envía la encuesta."""
     __tablename__ = "usuarios"
     id: Mapped[int] = mapped_column(primary_key=True)
-    nombre: Mapped[str] = mapped_column(String(255))
+    nombre: Mapped[str | None] = mapped_column(String(255))
     correo: Mapped[str] = mapped_column(String(255), unique=True)
     carrera: Mapped[str | None] = mapped_column(String(120))  # opcional
 
@@ -29,6 +29,7 @@ class Formulario(Base):
     columna_carrera: Mapped[str | None] = mapped_column(String(255))
     estado: Mapped[str] = mapped_column(String(20), default="borrador")
     creado_en: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+    prellenar_correo: Mapped[bool] = mapped_column(default=False)
 
 
 class Envio(Base):
