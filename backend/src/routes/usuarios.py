@@ -20,13 +20,14 @@ router = APIRouter(
 MAX_BYTES = 10 * 1024 * 1024
 MAX_FILAS = 50_000
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
 ALIAS_CORREO = ("correo", "email", "e-mail", "mail")
 ALIAS_NOMBRE = ("nombre",)
-ALIAS_CARRERA = ("carrera",)
+ALIAS_CARRERA = ("carrera", "programa", "licenciatura", "ingenieria")
 
 
 def _normalizar(texto) -> str:
-    """'Carrera ' -> 'carrera', 'Correó' -> 'correo'."""
+    """'Correó ' -> 'correo'"""
     t = unicodedata.normalize("NFKD", str(texto or ""))
     return t.encode("ascii", "ignore").decode().strip().lower()
 
@@ -65,11 +66,8 @@ def _procesar_filas(filas, i_correo, i_nombre, i_carrera) -> dict:
         if correo in registros:
             duplicados += 1
             continue
-        registros[correo] = {
-            "correo": correo,
-            "nombre": _celda(fila, i_nombre) or None,
-            "carrera": _celda(fila, i_carrera) or None,
-        }
+        # El nombre es opcional: sin nombre, la persona queda identificada solo por su correo
+        registros[correo] = {"correo": correo, "nombre": _celda(fila, i_nombre) or None, "carrera": _celda(fila, i_carrera) or None}
     return {"registros": registros, "leidas": leidas, "duplicados": duplicados, "omitidos": omitidos}
 
 
@@ -82,6 +80,7 @@ def _leer_excel(contenido: bytes) -> dict:
     try:
         vistos = []
         for hoja in libro.worksheets:  # revisa todas las hojas
+            hoja.reset_dimensions()  # algunos Excel declaran un tamaño de 1 celda y solo se leería la columna A
             filas = hoja.iter_rows(values_only=True)
             for _ in range(10):  # busca el encabezado en las primeras 10 filas
                 encabezado = next(filas, None)
@@ -98,12 +97,7 @@ def _leer_excel(contenido: bytes) -> dict:
                 vistos.append(f"hoja '{hoja.title}': {list(columnas)}")
                 i_correo = _buscar_columna(columnas, ALIAS_CORREO)
                 if i_correo is not None:
-                    return _procesar_filas(
-                        filas,
-                        i_correo,
-                        _buscar_columna(columnas, ALIAS_NOMBRE),
-                        _buscar_columna(columnas, ALIAS_CARRERA),
-                    )
+                    return _procesar_filas(filas, i_correo, _buscar_columna(columnas, ALIAS_NOMBRE), _buscar_columna(columnas, ALIAS_CARRERA))
 
         detalle = " | ".join(vistos[:5]) or "no se encontró ningún contenido"
         raise HTTPException(400, f"No se encontró la columna 'Correo'. Encabezados leídos: {detalle}")
@@ -115,6 +109,7 @@ def _leer_excel(contenido: bytes) -> dict:
 async def importar(
     archivo: UploadFile = File(...),
     confirmar: bool = False,
+    modo: str = "agregar",
     db: Session = Depends(get_db),
 ):
     """Con confirmar=false solo devuelve la vista previa; con confirmar=true guarda."""
@@ -124,37 +119,60 @@ async def importar(
     if len(contenido) > MAX_BYTES:
         raise HTTPException(413, "El archivo supera los 10 MB")
 
+    if modo not in ("agregar", "reemplazar"):
+        raise HTTPException(400, "El modo debe ser 'agregar' o 'reemplazar'")
+
     datos = _leer_excel(contenido)
     registros = datos["registros"]
     existentes = {u.correo: u for u in db.scalars(select(Usuario))}
+    lote_anterior = db.scalar(select(func.max(Usuario.lote))) or 0
+    lote = lote_anterior + 1
 
-    nuevos = actualizados = 0
+    nuevos = ya_existian = actualizados = 0
+    if confirmar and modo == "agregar" and lote_anterior > 0:
+        # Conserva a los integrantes de la lista vigente y agrega los del nuevo archivo.
+        db.query(Usuario).filter(Usuario.lote == lote_anterior).update({Usuario.lote: lote}, synchronize_session=False)
+    elif confirmar and modo == "reemplazar":
+        # Los usuarios históricos no se borran para conservar sus envíos y respuestas.
+        db.query(Usuario).update({Usuario.lote: 0}, synchronize_session=False)
+
     for correo, reg in registros.items():
         usuario = existentes.get(correo)
         if usuario is None:
             nuevos += 1
             if confirmar:
-                db.add(Usuario(**reg))
+                db.add(Usuario(lote=lote, **reg))
         else:
-            # Las celdas vacías del Excel nunca borran lo que ya está guardado
-            cambios = {
-                k: v for k, v in reg.items()
-                if k != "correo" and v and getattr(usuario, k) != v
-            }
-            if cambios:
-                actualizados += 1
+            ya_existian += 1
+            if confirmar:
+                usuario.lote = lote  # vuelve a estar en la lista vigente
+            cambio = False
+            if reg["carrera"] and usuario.carrera != reg["carrera"]:
+                cambio = True
                 if confirmar:
-                    for campo, valor in cambios.items():
-                        setattr(usuario, campo, valor)
+                    usuario.carrera = reg["carrera"]
+            if reg["nombre"] and usuario.nombre != reg["nombre"]:
+                # Una celda vacía del Excel nunca borra el nombre que ya está guardado
+                cambio = True
+                if confirmar:
+                    usuario.nombre = reg["nombre"]
+            if cambio:
+                actualizados += 1
     if confirmar:
         db.commit()
+        lista_actual = db.scalar(select(func.count(Usuario.id)).where(Usuario.lote == lote))
+    else:
+        lista_actual = len(registros)
 
     return {
         "guardado": confirmar,
         "filas_leidas": datos["leidas"],
         "validos": len(registros),
+        "lista_actual": lista_actual,
         "nuevos": nuevos,
+        "ya_existian": ya_existian,
         "actualizados": actualizados,
+        "sin_nombre": sum(1 for r in registros.values() if not r["nombre"]),
         "duplicados_en_archivo": datos["duplicados"],
         "omitidos_sin_correo_valido": datos["omitidos"],
         "vista_previa": list(registros.values())[:20],
@@ -163,9 +181,33 @@ async def importar(
 
 @router.get("/resumen")
 def resumen(db: Session = Depends(get_db)):
-    total = db.scalar(select(func.count(Usuario.id)))
-    filas = db.execute(select(Usuario.carrera, func.count()).group_by(Usuario.carrera)).all()
+    lote = db.scalar(select(func.max(Usuario.lote))) or 0
     return {
-        "total": total,
-        "por_carrera": [{"carrera": c or "Sin carrera", "total": n} for c, n in filas],
+        "total_guardados": db.scalar(select(func.count(Usuario.id))),
+        "lista_actual": db.scalar(select(func.count(Usuario.id)).where(Usuario.lote == lote)) if lote else 0,
+        "sin_nombre": db.scalar(
+            select(func.count(Usuario.id)).where(Usuario.lote == lote, Usuario.nombre.is_(None))
+        ) if lote else 0,
     }
+
+@router.get("")
+def listar_usuarios(incluir_inactivos: bool = False, db: Session = Depends(get_db)):
+    """Devuelve la lista vigente; opcionalmente incluye usuarios de lotes anteriores."""
+    consulta = select(Usuario).order_by(Usuario.nombre, Usuario.correo)
+    if not incluir_inactivos:
+        lote = db.scalar(select(func.max(Usuario.lote))) or 0
+        consulta = consulta.where(Usuario.lote == lote) if lote else consulta.where(Usuario.id == -1)
+    return [
+        {"id": u.id, "nombre": u.nombre, "correo": u.correo, "carrera": u.carrera, "lote": u.lote}
+        for u in db.scalars(consulta)
+    ]
+
+
+@router.post("/vaciar")
+def vaciar_lista(db: Session = Depends(get_db)):
+    """Retira la lista vigente sin borrar usuarios históricos ni sus envíos."""
+    lote = db.scalar(select(func.max(Usuario.lote))) or 0
+    if lote:
+        db.query(Usuario).filter(Usuario.lote == lote).update({Usuario.lote: 0}, synchronize_session=False)
+        db.commit()
+    return {"guardado": True, "lista_actual": 0}

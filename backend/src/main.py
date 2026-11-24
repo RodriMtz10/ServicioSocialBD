@@ -2,7 +2,7 @@ import os
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from src.routes import auth, formularios, usuarios
+from src.routes import auth, envios, formularios, respuestas, usuarios
 
 load_dotenv()
 
@@ -10,7 +10,9 @@ app = FastAPI(title="Formularios API")
 
 from src.routes import auth
 app.include_router(auth.router)
+app.include_router(envios.router)
 app.include_router(formularios.router)
+app.include_router(respuestas.router)
 app.include_router(usuarios.router)
 from src.db.database import Base, engine
 from src.db import models  # importa los modelos para que SQLAlchemy los conozca

@@ -191,6 +191,7 @@ export default function BaseDatosTab({ onIrAEnvios }) {
   const { egresados, meta, importar, vaciar, errorGuardado } = useEgresados();
   const [fase, setFase] = useState('inicial'); // inicial | leyendo | previa
   const [archivo, setArchivo] = useState('');
+  const [archivoOriginal, setArchivoOriginal] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [error, setError] = useState('');
   const [modo, setModo] = useState('reemplazar');
@@ -230,6 +231,7 @@ export default function BaseDatosTab({ onIrAEnvios }) {
     try {
       const { filas } = await leerExcel(archivoElegido);
       setResultado(procesarFilas(filas));
+      setArchivoOriginal(archivoElegido);
       setArchivo(archivoElegido.name);
       setModo(hayBase ? 'agregar' : 'reemplazar');
       setFase('previa');
@@ -241,13 +243,20 @@ export default function BaseDatosTab({ onIrAEnvios }) {
     }
   };
 
-  const confirmar = () => {
-    const r = importar(resultado.validos, archivo, modo);
-    setExito({ ...r, archivo, modo });
-    setResultado(null);
-    setFase('inicial');
-    setBusqueda('');
-    setPagina(1);
+  const confirmar = async () => {
+    setError('');
+    setFase('guardando');
+    try {
+      const r = await importar(archivoOriginal, modo);
+      setExito({ ...r, archivo, modo });
+      setResultado(null);
+      setFase('inicial');
+      setBusqueda('');
+      setPagina(1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo guardar la importación.');
+      setFase('previa');
+    }
   };
 
   const cancelar = () => {
@@ -261,7 +270,7 @@ export default function BaseDatosTab({ onIrAEnvios }) {
         <div>
           <h2 className="text-xl font-bold text-slate-900">Base de datos de egresados</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Carga un archivo Excel (.xlsx): la página lo lee y lo usa como base para Envíos y Resultados.
+            Carga un archivo Excel (.xlsx): el backend lo valida y guarda en SQLite para Envíos y Resultados.
           </p>
         </div>
         <a
@@ -308,13 +317,13 @@ export default function BaseDatosTab({ onIrAEnvios }) {
           onConfirmar={confirmar}
           onCancelar={cancelar}
         />
-      ) : fase === 'leyendo' ? (
+      ) : fase === 'leyendo' || fase === 'guardando' ? (
         <div role="status" className="flex flex-col items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-6 py-12 text-sm text-slate-600">
           <svg className="w-7 h-7 animate-spin text-[#2A65C7]" fill="none" viewBox="0 0 24 24" aria-hidden="true">
             <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
           </svg>
-          Leyendo el archivo…
+          {fase === 'guardando' ? 'Guardando en la base de datos…' : 'Leyendo el archivo…'}
         </div>
       ) : (
         <>
@@ -374,8 +383,8 @@ export default function BaseDatosTab({ onIrAEnvios }) {
                 </button>
                 {confirmarVaciar ? (
                   <span className="inline-flex items-center gap-2 text-xs">
-                    <span className="font-semibold text-rose-700">¿Borrar los {num(egresados.length)} egresados?</span>
-                    <button onClick={() => { vaciar(); setConfirmarVaciar(false); setExito(null); }} className="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg">Sí, vaciar</button>
+                    <span className="font-semibold text-rose-700">¿Retirar los {num(egresados.length)} egresados de la lista vigente?</span>
+                    <button onClick={() => { vaciar(); setConfirmarVaciar(false); }} className="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg">Sí, vaciar</button>
                     <button onClick={() => setConfirmarVaciar(false)} className="border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold px-3 py-1.5 rounded-lg">Cancelar</button>
                   </span>
                 ) : (

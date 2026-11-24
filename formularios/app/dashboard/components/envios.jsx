@@ -1,273 +1,106 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import MetricCard from './metric';
 import Paginador from './paginador';
-import { useEgresados } from '../datos';
+import { continuarEnvio, detalleEnvios, lanzarEnvio, listarFormularios, resumenEnvios } from '@/lib/servicios';
 
-const POR_PAGINA = 5;
-const num = (n) => n.toLocaleString('en-US');
+const POR_PAGINA = 8;
+const num = (n) => (n || 0).toLocaleString('es-MX');
 
 export default function EnviosTab({ onOpenFormularios, onIrABase }) {
-  const { egresados, meta } = useEgresados();
-  const hayBase = egresados.length > 0;
-
-  const users = useMemo(
-    () =>
-      egresados.map((e) => ({
-        id: e.id,
-        email: e.correo,
-        career: e.carrera || 'Sin carrera',
-        sendStatus: 'Sin enviar',
-        sendDate: 'Pendiente de envío',
-        responseStatus: 'Sin responder',
-        responseDate: 'Aún no enviado',
-        actionType: 'enviar',
-      })),
-    [egresados],
-  );
-
+  const [formularios, setFormularios] = useState([]);
+  const [formularioId, setFormularioId] = useState('');
+  const [usuarios, setUsuarios] = useState([]);
+  const [resumen, setResumen] = useState(null);
   const [pagina, setPagina] = useState(1);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCareer, setSelectedCareer] = useState('Todas las carreras');
-  const [selectedStatus, setSelectedStatus] = useState('Todos los estados');
-  const [selectedUsers, setSelectedUsers] = useState([]);
+  const [busqueda, setBusqueda] = useState('');
+  const [carrera, setCarrera] = useState('Todas las carreras');
+  const [estado, setEstado] = useState('Todos los estados');
+  const [cargando, setCargando] = useState(true);
+  const [accion, setAccion] = useState(false);
+  const [error, setError] = useState('');
+  const [mensaje, setMensaje] = useState('');
 
-  const carreras = useMemo(
-    () => [...new Set(users.map((u) => u.career))].sort((a, b) => a.localeCompare(b, 'es')),
-    [users],
-  );
-  const sinEnviarIds = useMemo(() => users.filter((u) => u.sendStatus === 'Sin enviar').map((u) => u.id), [users]);
+  const cargarFormularios = useCallback(async () => {
+    try {
+      const lista = await listarFormularios();
+      setFormularios(lista);
+      setFormularioId((actual) => actual && lista.some((f) => String(f.id) === actual) ? actual : (lista.find((f) => f.estado === 'activa')?.id ?? '').toString());
+    } catch (e) { setError(e.message || 'No se pudieron cargar los formularios.'); }
+  }, []);
 
-  const metricas = useMemo(() => {
-    const entregados = users.filter((u) => u.sendStatus === 'Enviado').length;
-    const rebotados = users.filter((u) => u.sendStatus === 'Rebotado').length;
-    const respondidos = users.filter((u) => u.responseStatus === 'Respondido').length;
-    const enviados = entregados + rebotados;
-    const total = users.length;
-    return {
-      usuarios: num(total),
-      usuariosSub: hayBase ? `${carreras.filter((c) => c !== 'Sin carrera').length} carreras` : 'Sin base cargada',
-      enviados: num(enviados),
-      enviadosSub: hayBase ? `${Math.round((enviados / total) * 100)}% del total · ${num(sinEnviarIds.length)} sin enviar` : 'Aún no hay envíos',
-      respuestas: num(respondidos),
-      respuestasSub: `de ${num(entregados)} correos entregados`,
-      tasa: `${entregados ? Math.round((respondidos / entregados) * 100) : 0}%`,
-    };
-  }, [hayBase, users, carreras, sinEnviarIds]);
+  const cargarDatos = useCallback(async () => {
+    if (!formularioId) { setUsuarios([]); setResumen(null); setCargando(false); return; }
+    setCargando(true);
+    try {
+      const [detalle, estadoEnvios] = await Promise.all([detalleEnvios(Number(formularioId)), resumenEnvios(Number(formularioId))]);
+      setUsuarios(detalle); setResumen(estadoEnvios); setError('');
+    } catch (e) { setError(e.message || 'No se pudo consultar el estado de los envíos.'); }
+    finally { setCargando(false); }
+  }, [formularioId]);
 
-  const filteredUsers = users.filter((u) => {
-    const matchesSearch = u.email.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCareer = selectedCareer === 'Todas las carreras' || u.career === selectedCareer;
-    const matchesStatus = selectedStatus === 'Todos los estados' || u.sendStatus === selectedStatus || u.responseStatus === selectedStatus;
-    return matchesSearch && matchesCareer && matchesStatus;
-  });
+  // La llamada inicia una consulta asíncrona y actualiza el estado al recibir la respuesta.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { cargarFormularios(); }, [cargarFormularios]);
+  // La llamada inicia una consulta asíncrona y actualiza el estado al recibir la respuesta.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { cargarDatos(); }, [cargarDatos]);
 
-  const totalPaginas = Math.max(1, Math.ceil(filteredUsers.length / POR_PAGINA));
+  const carreras = useMemo(() => [...new Set(usuarios.map((u) => u.carrera || 'Sin carrera'))].sort((a, b) => a.localeCompare(b, 'es')), [usuarios]);
+  const filtrados = useMemo(() => usuarios.filter((u) => {
+    const q = busqueda.toLowerCase();
+    const status = u.respondio ? 'Respondido' : u.estado_envio === 'enviado' ? 'Enviado' : u.estado_envio === 'fallido' ? 'Fallido' : u.estado_envio === 'pendiente' ? 'Pendiente' : 'Sin enviar';
+    return (!q || `${u.correo} ${u.nombre || ''}`.toLowerCase().includes(q)) && (carrera === 'Todas las carreras' || (u.carrera || 'Sin carrera') === carrera) && (estado === 'Todos los estados' || status === estado);
+  }), [usuarios, busqueda, carrera, estado]);
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
   const paginaActual = Math.min(pagina, totalPaginas);
-  const inicio = (paginaActual - 1) * POR_PAGINA;
-  const usuariosPagina = filteredUsers.slice(inicio, inicio + POR_PAGINA);
+  const visibles = filtrados.slice((paginaActual - 1) * POR_PAGINA, paginaActual * POR_PAGINA);
+  const pendientes = usuarios.filter((u) => u.estado_envio === 'sin_enviar' || u.estado_envio === 'pendiente').length;
+  const entregados = resumen?.enviados || 0;
+  const respondidos = usuarios.filter((u) => u.respondio).length;
+  const tasa = entregados ? `${Math.round(respondidos / entregados * 100)}%` : '0%';
+  const formularioActivo = formularios.find((f) => String(f.id) === formularioId);
 
-  const clearFilters = () => {
-    setPagina(1);
-    setSearchQuery('');
-    setSelectedCareer('Todas las carreras');
-    setSelectedStatus('Todos los estados');
+  const iniciarEnvio = async () => {
+    if (!formularioId) return;
+    if (!window.confirm(`¿Enviar el formulario «${formularioActivo?.nombre}» a toda la lista vigente (${usuarios.length} destinatarios)?`)) return;
+    setAccion(true); setError(''); setMensaje('');
+    try {
+      const r = await lanzarEnvio(Number(formularioId));
+      setMensaje(`Proceso iniciado: ${r.encolados} correos en cola; ${r.ya_existian} ya estaban registrados. ${r.modo === 'consola' ? 'Modo de prueba: no se enviaron correos reales; revisa la terminal del backend.' : 'Envío SMTP real activado.'}`);
+      await cargarDatos();
+    } catch (e) { setError(e.message || 'No se pudo iniciar el envío.'); }
+    finally { setAccion(false); }
   };
 
-  const toggleSelectUser = (id) => {
-    setSelectedUsers((prev) => (prev.includes(id) ? prev.filter((uId) => uId !== id) : [...prev, id]));
-  };
-
-  // "Seleccionar todos" actúa solo sobre los usuarios de la página visible.
-  const todosSeleccionados = usuariosPagina.length > 0 && usuariosPagina.every((u) => selectedUsers.includes(u.id));
-
-  const toggleSelectAll = () => {
-    const idsPagina = usuariosPagina.map((u) => u.id);
-    if (todosSeleccionados) setSelectedUsers((prev) => prev.filter((id) => !idsPagina.includes(id)));
-    else setSelectedUsers((prev) => [...new Set([...prev, ...idsPagina])]);
+  const reanudar = async (incluirFallidos = false) => {
+    if (!formularioId) return;
+    setAccion(true); setError(''); setMensaje('');
+    try {
+      const r = await continuarEnvio(Number(formularioId), incluirFallidos);
+      setMensaje(incluirFallidos ? `Se reintentaron los envíos fallidos; ${r.pendientes} quedan pendientes.` : `Se reanudó el proceso con ${r.pendientes} envíos pendientes.`);
+      await cargarDatos();
+    } catch (e) { setError(e.message || 'No se pudo reanudar el envío.'); }
+    finally { setAccion(false); }
   };
 
   return (
     <div className="space-y-5">
-      {!hayBase && (
-        <div className="anim-entrada flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <span>Aún no hay egresados cargados. Sube tu Excel en «Base de datos» para empezar.</span>
-          <button onClick={onIrABase} className="bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-semibold px-3 py-1.5 rounded-lg">
-            Cargar Excel
-          </button>
-        </div>
-      )}
+      {!usuarios.length && !cargando && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><span>{formularioId ? 'No hay destinatarios en la lista vigente. Sube tu Excel en Base de datos.' : 'Registra y activa un formulario para comenzar.'}</span><button onClick={formularioId ? onIrABase : onOpenFormularios} className="bg-white border border-amber-300 px-3 py-1.5 rounded-lg text-xs font-semibold">{formularioId ? 'Cargar Excel' : 'Registrar formulario'}</button></div>}
+      {error && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
+      {mensaje && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{mensaje}</div>}
 
-      {/* Formulario activo */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-bold text-slate-500">Formulario activo</span>
-          <span className="text-xs font-semibold text-slate-500">Ninguno registrado</span>
-        </div>
-        <div className="flex items-center gap-2">
-          {hayBase && (
-            <span className="bg-emerald-100 text-emerald-800 text-xs font-bold px-2 py-1 rounded">Base: {meta?.archivo ?? 'cargada'}</span>
-          )}
-          <button onClick={onOpenFormularios} className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold px-3 py-1.5 rounded-lg">
-            + Registrar formulario
-          </button>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4"><div className="flex items-center gap-3"><label className="text-xs font-bold text-slate-500">Formulario</label><select value={formularioId} onChange={(e) => { setFormularioId(e.target.value); setPagina(1); }} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"><option value="">Selecciona un formulario activo</option>{formularios.map((f) => <option key={f.id} value={f.id}>{f.nombre} · {f.estado}</option>)}</select></div><button onClick={onOpenFormularios} className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold px-3 py-1.5 rounded-lg">+ Registrar formulario</button></div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"><MetricCard retraso={0} title="USUARIOS EN LA BASE" value={num(usuarios.length)} subtext={`${carreras.length} carreras`} borderColor="border-l-[#102A45]" icon="users" /><MetricCard retraso={70} title="CORREOS ENVIADOS" value={num(entregados)} subtext={`${num(resumen?.pendientes)} pendientes`} borderColor="border-l-[#2A65C7]" icon="mail" /><MetricCard retraso={140} title="RESPUESTAS RECIBIDAS" value={num(respondidos)} subtext="Respuestas vinculadas por correo" borderColor="border-l-emerald-600" icon="check" /><MetricCard retraso={210} title="TASA DE RESPUESTA" value={tasa} subtext="Respondidos sobre enviados" borderColor="border-l-[#D9A74A]" icon="chart" /></div>
+
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-4"><div className="border-b border-slate-100 pb-2 flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-bold text-[#102A45] uppercase tracking-wide">BÚSQUEDA POR FILTROS</span><span className="text-xs text-slate-400">Filtra destinatarios por correo, carrera o estado</span></div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4"><div><label className="text-xs font-semibold text-slate-500 block mb-1">Buscar por correo</label><input value={busqueda} onChange={(e) => { setBusqueda(e.target.value); setPagina(1); }} placeholder="correo@ejemplo.com" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs" /></div><div><label className="text-xs font-semibold text-slate-500 block mb-1">Carrera</label><select value={carrera} onChange={(e) => { setCarrera(e.target.value); setPagina(1); }} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"><option>Todas las carreras</option>{carreras.map((c) => <option key={c}>{c}</option>)}</select></div><div><label className="text-xs font-semibold text-slate-500 block mb-1">Estado</label><select value={estado} onChange={(e) => { setEstado(e.target.value); setPagina(1); }} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"><option>Todos los estados</option><option>Sin enviar</option><option>Pendiente</option><option>Enviado</option><option>Fallido</option><option>Respondido</option></select></div></div>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-xs"><span className="text-slate-600">{num(usuarios.length)} destinatarios en la lista vigente · {num(pendientes)} pendientes de envío</span><div className="flex gap-2"><button onClick={cargarDatos} disabled={cargando || accion || !formularioId} className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold disabled:opacity-50">Actualizar</button><button onClick={() => reanudar(false)} disabled={accion || !formularioId || !resumen?.pendientes} className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold disabled:opacity-50">Reanudar pendientes</button><button onClick={() => reanudar(true)} disabled={accion || !formularioId || !resumen?.fallidos} className="rounded-lg border border-rose-200 bg-white px-3 py-2 font-semibold text-rose-700 disabled:opacity-50">Reintentar fallidos ({num(resumen?.fallidos)})</button><button onClick={iniciarEnvio} disabled={accion || !formularioId || formularioActivo?.estado !== 'activa' || !usuarios.length} className="rounded-lg bg-[#102A45] px-4 py-2 font-semibold text-white disabled:opacity-50">{accion ? 'Procesando…' : 'Enviar a toda la lista'}</button></div></div>
       </div>
 
-      {/* Tarjetas de Métricas */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricCard retraso={0} title="USUARIOS EN LA BASE" value={metricas.usuarios} subtext={metricas.usuariosSub} borderColor="border-l-[#102A45]" icon="users" />
-        <MetricCard retraso={70} title="CORREOS ENVIADOS" value={metricas.enviados} subtext={metricas.enviadosSub} borderColor="border-l-[#2A65C7]" icon="mail" />
-        <MetricCard retraso={140} title="RESPUESTAS RECIBIDAS" value={metricas.respuestas} subtext={metricas.respuestasSub} borderColor="border-l-emerald-600" icon="check" />
-        <MetricCard retraso={210} title="TASA DE RESPUESTA" value={metricas.tasa} subtext="Respondidos sobre entregados" borderColor="border-l-[#D9A74A]" icon="chart" />
-      </div>
-
-      {/* Buscador y Filtros con Label Informativo */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-4">
-        
-        {/* Label de Sección */}
-        <div className="border-b border-slate-100 pb-2 flex items-center justify-between">
-          <span className="text-xs font-bold text-[#102A45] uppercase tracking-wide">
-            BÚSQUEDA POR FILTROS
-          </span>
-          <span className="text-xs text-slate-400">Filtra destinatarios por correo, carrera o estado</span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <label className="text-xs font-semibold text-slate-500 block mb-1">Buscar por correo</label>
-            <input type="text" value={searchQuery} onChange={(e) => { setSearchQuery(e.target.value); setPagina(1); }} placeholder="correo@morelia.tecnm.mx" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700" />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-500 block mb-1">Carrera</label>
-            <select value={selectedCareer} onChange={(e) => { setSelectedCareer(e.target.value); setPagina(1); }} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700">
-              <option value="Todas las carreras">Todas las carreras</option>
-              {carreras.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <div className="flex justify-between items-center mb-1">
-              <label className="text-xs font-semibold text-slate-500">Estado</label>
-              <button onClick={clearFilters} className="text-xs text-blue-600 hover:underline">Limpiar filtros</button>
-            </div>
-            <select value={selectedStatus} onChange={(e) => { setSelectedStatus(e.target.value); setPagina(1); }} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700">
-              <option value="Todos los estados">Todos los estados</option>
-              <option value="Sin enviar">Sin enviar</option>
-              <option value="Enviado">Enviado</option>
-              <option value="Rebotado">Rebotado</option>
-              <option value="Respondido">Respondido</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="bg-blue-50/60 p-3 rounded-lg border border-blue-100 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="space-x-3 text-slate-600">
-            <span><b>{selectedUsers.length} destinatarios</b> seleccionados.</span>
-            <button onClick={() => setSelectedUsers(sinEnviarIds)} className="text-blue-700 font-semibold underline">Seleccionar los {num(sinEnviarIds.length)} sin enviar</button>
-          </div>
-          <button disabled={selectedUsers.length === 0} className="bg-[#102A45] hover:bg-[#0A1E33] text-white text-xs font-semibold px-4 py-2 rounded-lg flex items-center gap-1.5 shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed">
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
-            Enviar enlace de Forms ({selectedUsers.length})
-          </button>
-        </div>
-      </div>
-
-      {/* Tabla de Destinatarios (Solo Correo Electrónico) */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-[#102A45] text-white uppercase text-xs font-bold tracking-wider">
-            <tr>
-              <th className="p-3 w-10 text-center">
-                <input type="checkbox" onChange={toggleSelectAll} checked={todosSeleccionados} className="rounded accent-[#102A45]" />
-              </th>
-              <th className="p-3">CORREO ELECTRÓNICO</th>
-              <th className="p-3">CARRERA</th>
-              <th className="p-3">ESTADO DE ENVÍO</th>
-              <th className="p-3">RESPUESTA</th>
-              <th className="p-3 text-right">ACCIONES</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 text-slate-700">
-            {usuariosPagina.map((u, i) => {
-              const isSelected = selectedUsers.includes(u.id);
-              return (
-                <tr key={u.id} style={{ animationDelay: `${i * 35}ms` }} className={`anim-entrada transition-colors duration-150 ${isSelected ? 'bg-[#EEF4FC]' : 'hover:bg-slate-50'}`}>
-                  <td className="p-3 text-center">
-                    <input type="checkbox" checked={isSelected} onChange={() => toggleSelectUser(u.id)} className="rounded accent-[#102A45]" />
-                  </td>
-                  <td className="p-3 font-semibold text-slate-900">
-                    {u.email}
-                  </td>
-                  <td className="p-3 text-slate-600">{u.career}</td>
-                  <td className="p-3">
-                    {u.sendStatus === 'Enviado' && (
-                      <div>
-                        <span className="bg-emerald-100 text-emerald-800 font-semibold px-2 py-0.5 rounded-full text-xs">Enviado</span>
-                        <div className="text-xs text-slate-400 mt-0.5">{u.sendDate}</div>
-                      </div>
-                    )}
-                    {u.sendStatus === 'Sin enviar' && (
-                      <div>
-                        <span className="bg-amber-100 text-amber-900 font-semibold px-2 py-0.5 rounded-full text-xs">Sin enviar</span>
-                        <div className="text-xs text-slate-400 mt-0.5">{u.sendDate}</div>
-                      </div>
-                    )}
-                    {u.sendStatus === 'Rebotado' && (
-                      <div>
-                        <span className="bg-rose-100 text-rose-800 font-semibold px-2 py-0.5 rounded-full text-xs">Rebotado</span>
-                        <div className="text-xs text-slate-400 mt-0.5">{u.sendDate}</div>
-                      </div>
-                    )}
-                  </td>
-                  <td className="p-3">
-                    {u.responseStatus === 'Respondido' ? (
-                      <div>
-                        <div className="flex items-center gap-1 text-emerald-800 font-semibold">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span> Respondido
-                        </div>
-                        <div className="text-xs text-slate-400 mt-0.5">{u.responseDate}</div>
-                      </div>
-                    ) : (
-                      <div>
-                        <div className="flex items-center gap-1 text-slate-500 font-medium">
-                          <span className="w-1.5 h-1.5 rounded-full border border-slate-400"></span> Sin responder
-                        </div>
-                        <div className={`text-xs mt-0.5 ${u.responseStatus === 'Rebotado' ? 'text-rose-600 font-bold' : u.responseDate.includes('Hace') ? 'text-amber-700 font-bold' : 'text-slate-400'}`}>
-                          {u.responseDate}
-                        </div>
-                      </div>
-                    )}
-                  </td>
-                  <td className="p-3 text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      {u.actionType === 'enviar' && (
-                        <button className="bg-[#102A45] hover:bg-[#0A1E33] text-white px-2.5 py-1 rounded-lg font-semibold text-xs">Enviar</button>
-                      )}
-                      {u.actionType === 'reenviar' && (
-                        <button className="bg-[#FFF9EA] border border-[#E0C078] text-[#7A5814] px-2.5 py-1 rounded-lg font-semibold text-xs">Reenviar</button>
-                      )}
-                      {u.actionType === 'corregir' && (
-                        <button className="bg-rose-50 border border-rose-200 text-rose-700 px-2.5 py-1 rounded-lg font-semibold text-xs">Corregir correo</button>
-                      )}
-                      <button className="border border-slate-200 hover:bg-slate-100 p-1 rounded-lg text-slate-500">···</button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-            {filteredUsers.length === 0 && (
-              <tr>
-                <td colSpan={6} className="p-6 text-center text-slate-500">{hayBase ? 'Ningún usuario coincide con los filtros.' : 'No hay destinatarios todavía. Carga tu Excel en «Base de datos».'}</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-
-        <Paginador pagina={paginaActual} total={filteredUsers.length} porPagina={POR_PAGINA} onCambiar={setPagina} />
-      </div>
+      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-[#102A45] text-white uppercase text-xs font-bold tracking-wider"><tr><th className="p-3">NOMBRE</th><th className="p-3">CORREO</th><th className="p-3">CARRERA</th><th className="p-3">ENVÍO</th><th className="p-3">RESPUESTA</th></tr></thead><tbody className="divide-y divide-slate-100 text-slate-700">{cargando ? <tr><td colSpan={5} className="p-8 text-center">Cargando destinatarios…</td></tr> : visibles.length ? visibles.map((u) => <tr key={u.id}><td className="p-3">{u.nombre || '—'}</td><td className="p-3 font-semibold text-slate-900">{u.correo}</td><td className="p-3">{u.carrera || 'Sin carrera'}</td><td className="p-3">{({ sin_enviar: 'Sin enviar', pendiente: 'Pendiente', enviado: 'Enviado', fallido: 'Fallido' })[u.estado_envio]}</td><td className="p-3">{u.respondio ? <span className="text-emerald-700 font-semibold">Respondido</span> : 'Sin responder'}</td></tr>) : <tr><td colSpan={5} className="p-8 text-center text-slate-500">No hay destinatarios que coincidan con los filtros.</td></tr>}</tbody></table></div><div className="p-3 border-t border-slate-100"><Paginador pagina={paginaActual} total={filtrados.length} porPagina={POR_PAGINA} onCambiar={setPagina} etiqueta="destinatarios" /></div></div>
     </div>
   );
 }

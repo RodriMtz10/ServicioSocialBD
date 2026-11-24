@@ -18,7 +18,7 @@ class Usuario(Base):
     nombre: Mapped[str | None] = mapped_column(String(255))
     correo: Mapped[str] = mapped_column(String(255), unique=True)
     carrera: Mapped[str | None] = mapped_column(String(120))  # opcional
-
+    lote: Mapped[int] = mapped_column(default=0)  # número del último Excel en el que apareció
 
 class Formulario(Base):
     __tablename__ = "formularios"
@@ -34,10 +34,12 @@ class Formulario(Base):
 
 class Envio(Base):
     __tablename__ = "envios"
+    __table_args__ = (UniqueConstraint("formulario_id", "usuario_id"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     formulario_id: Mapped[int] = mapped_column(ForeignKey("formularios.id"))
     usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"))
     estado: Mapped[str] = mapped_column(String(20), default="pendiente")
+    error: Mapped[str | None] = mapped_column(String(500))
     enviado_en: Mapped[datetime | None]
 
 
@@ -50,3 +52,4 @@ class Respuesta(Base):
     fecha: Mapped[datetime | None]
     carrera: Mapped[str | None] = mapped_column(String(120), index=True)
     datos: Mapped[dict] = mapped_column(JSON)
+    correo: Mapped[str | None] = mapped_column(String(255), index=True)

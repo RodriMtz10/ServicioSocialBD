@@ -83,6 +83,7 @@ export default function DashboardPage() {
       return;
     }
     let activo = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setErrorConexion('');
     api('/auth/yo')
       .then(() => {

@@ -1,67 +1,50 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { combinar } from '@/lib/egresados';
-
-// La base de egresados vive en el navegador (localStorage) mientras el backend no tenga
-// endpoints de usuarios. Cuando existan, solo hay que cambiar `importar`, `vaciar` y la lectura inicial.
-const CLAVE = 'sse_egresados_v1';
-const VACIO = { egresados: [], meta: null };
-
-function leerGuardado() {
-  try {
-    const dato = JSON.parse(localStorage.getItem(CLAVE) ?? 'null');
-    if (dato && Array.isArray(dato.egresados)) return { egresados: dato.egresados, meta: dato.meta ?? null };
-  } catch {
-    /* sin datos guardados o ilegibles */
-  }
-  return VACIO;
-}
-
-function guardarLocal(estado) {
-  try {
-    localStorage.setItem(CLAVE, JSON.stringify(estado));
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { importarUsuarios, listarUsuarios, resumenUsuarios, vaciarUsuarios } from '@/lib/servicios';
 
 const DatosContext = createContext(null);
 
 export function DatosProvider({ children }) {
-  const [estado, setEstado] = useState(() => (typeof window === 'undefined' ? VACIO : leerGuardado()));
+  const [egresados, setEgresados] = useState([]);
+  const [meta, setMeta] = useState(null);
+  const [cargandoDatos, setCargandoDatos] = useState(true);
   const [errorGuardado, setErrorGuardado] = useState('');
 
-  const importar = useCallback(
-    (validos, archivo, modo) => {
-      const { lista, nuevos, actualizados } = combinar(estado.egresados, validos, modo);
-      const siguiente = { egresados: lista, meta: { archivo, actualizadoEn: new Date().toISOString() } };
-      setEstado(siguiente);
-      setErrorGuardado(
-        guardarLocal(siguiente)
-          ? ''
-          : 'No se pudo guardar la base en este navegador (sin espacio). Los datos se perderán al recargar la página.',
-      );
-      return { nuevos, actualizados, total: lista.length };
-    },
-    [estado],
-  );
-
-  const vaciar = useCallback(() => {
-    setEstado(VACIO);
-    setErrorGuardado('');
-    try {
-      localStorage.removeItem(CLAVE);
-    } catch {
-      /* nada que borrar */
-    }
+  const recargar = useCallback(async () => {
+    const [usuarios, resumen] = await Promise.all([listarUsuarios(), resumenUsuarios()]);
+    setEgresados(usuarios.map((u) => ({ ...u, nombre: u.nombre || '', carrera: u.carrera || '' })));
+    setMeta({ total: resumen.lista_actual, actualizadoEn: new Date().toISOString() });
   }, []);
 
-  const valor = useMemo(
-    () => ({ egresados: estado.egresados, meta: estado.meta, importar, vaciar, errorGuardado }),
-    [estado, importar, vaciar, errorGuardado],
-  );
+  useEffect(() => {
+    let activo = true;
+    Promise.all([listarUsuarios(), resumenUsuarios()])
+      .then(([usuarios, resumen]) => {
+        if (!activo) return;
+        setEgresados(usuarios.map((u) => ({ ...u, nombre: u.nombre || '', carrera: u.carrera || '' })));
+        setMeta({ total: resumen.lista_actual, actualizadoEn: new Date().toISOString() });
+      })
+      .catch((error) => { if (activo) setErrorGuardado(error.message || 'No se pudo cargar la base de datos.'); })
+      .finally(() => { if (activo) setCargandoDatos(false); });
+    return () => { activo = false; };
+  }, []);
+
+  const importar = useCallback(async (archivo, modo) => {
+    const resultado = await importarUsuarios(archivo, true, modo);
+    await recargar();
+    setMeta({ archivo: archivo.name, actualizadoEn: new Date().toISOString(), total: resultado.lista_actual });
+    setErrorGuardado('');
+    return { nuevos: resultado.nuevos, actualizados: resultado.actualizados, total: resultado.lista_actual };
+  }, [recargar]);
+
+  const vaciar = useCallback(async () => {
+    try { await vaciarUsuarios(); await recargar(); setErrorGuardado(''); }
+    catch (error) { setErrorGuardado(error.message || 'No se pudo vaciar la lista vigente.'); }
+  }, [recargar]);
+
+  const valor = useMemo(() => ({ egresados, meta, importar, vaciar, errorGuardado, cargandoDatos, recargar }),
+    [egresados, meta, importar, vaciar, errorGuardado, cargandoDatos, recargar]);
 
   return <DatosContext.Provider value={valor}>{children}</DatosContext.Provider>;
 }

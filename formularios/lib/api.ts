@@ -12,13 +12,23 @@ export function cerrarSesion() {
   window.location.replace("/login");
 }
 
-export async function api<T>(ruta: string, opciones: RequestInit = {}): Promise<T> {
+function mensajeError(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  // Los errores de validación (422) llegan como lista: [{ msg: "...", loc: [...] }]
+  if (Array.isArray(detail)) return detail.map((d) => d?.msg ?? "Dato inválido").join(". ");
+  return "Error en la petición";
+}
+
+async function pedir(ruta: string, opciones: RequestInit = {}): Promise<Response> {
   const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+  // Al subir un archivo (FormData) el navegador pone él mismo el Content-Type con su "boundary".
+  // Si se fuerza application/json, el servidor no puede leer el archivo.
+  const esArchivo = typeof FormData !== "undefined" && opciones.body instanceof FormData;
 
   const res = await fetch(`${urlApi()}${ruta}`, {
     ...opciones,
     headers: {
-      "Content-Type": "application/json",
+      ...(esArchivo ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...opciones.headers,
     },
@@ -32,7 +42,23 @@ export async function api<T>(ruta: string, opciones: RequestInit = {}): Promise<
       throw new Error("Tu sesión expiró. Vuelve a iniciar sesión.");
     }
     const error = await res.json().catch(() => ({}));
-    throw new Error(typeof error.detail === "string" ? error.detail : "Error en la petición");
+    throw new Error(mensajeError(error.detail));
   }
+  return res;
+}
+
+export async function api<T>(ruta: string, opciones: RequestInit = {}): Promise<T> {
+  const res = await pedir(ruta, opciones);
   return res.json();
+}
+
+/** Descarga un archivo (por ejemplo el CSV) mandando el token, algo que un enlace normal no puede hacer. */
+export async function descargar(ruta: string, nombreArchivo: string): Promise<void> {
+  const res = await pedir(ruta);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nombreArchivo;
+  a.click();
+  URL.revokeObjectURL(url);
 }
